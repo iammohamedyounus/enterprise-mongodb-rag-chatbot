@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Enterprise DB Assistant (RBAC + Memory)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { background: #f3f4f6; display: flex; justify-content: center; align-items: center; height: 100vh; }
+    .chat-container { width: 100%; max-width: 600px; height: 88vh; background: #ffffff; border-radius: 14px; box-shadow: 0 10px 30px rgba(0,0,0,0.08); display: flex; flex-direction: column; overflow: hidden; }
+    .header { background: #111827; color: #ffffff; padding: 14px 18px; display: flex; flex-direction: column; gap: 10px; }
+    .header-top { display: flex; justify-content: space-between; align-items: center; }
+    .header h1 { font-size: 16px; font-weight: 600; }
+    .badge { background: #10b981; color: #ffffff; font-size: 11px; padding: 3px 8px; border-radius: 999px; font-weight: 600; }
+    .auth-bar { display: flex; gap: 6px; align-items: center; font-size: 12px; background: #1f2937; padding: 8px 10px; border-radius: 8px; flex-wrap: wrap; }
+    .auth-bar select, .auth-bar input { padding: 4px 8px; border-radius: 5px; border: 1px solid #374151; background: #111827; color: #f9fafb; font-size: 12px; }
+    .auth-bar button { background: #2563eb; color: #fff; border: none; padding: 5px 10px; border-radius: 5px; font-size: 12px; cursor: pointer; }
+    .auth-bar button.secondary { background: #4b5563; }
+    .messages { flex: 1; padding: 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+    .msg { max-width: 84%; padding: 11px 14px; border-radius: 12px; font-size: 14px; line-height: 1.45; white-space: pre-wrap; }
+    .user { align-self: flex-end; background: #2563eb; color: #ffffff; border-bottom-right-radius: 3px; }
+    .bot { align-self: flex-start; background: #f3f4f6; color: #111827; border-bottom-left-radius: 3px; }
+    .sources { margin-top: 6px; font-size: 11px; color: #6b7280; }
+    .source-tag { display: inline-block; background: #e5e7eb; color: #374151; padding: 2px 6px; border-radius: 4px; margin-right: 4px; margin-top: 3px; font-family: monospace; }
+    .input-area { display: flex; border-top: 1px solid #e5e7eb; padding: 12px; background: #ffffff; gap: 8px; }
+    .input-area input { flex: 1; padding: 10px 14px; border: 1px solid #d1d5db; border-radius: 8px; font-size: 14px; outline: none; }
+    .input-area button { background: #2563eb; color: #ffffff; border: none; padding: 0 18px; border-radius: 8px; font-size: 14px; font-weight: 600; cursor: pointer; }
+    .input-area button:disabled { background: #93c5fd; cursor: not-allowed; }
+  </style>
+</head>
+<body>
+  <div class="chat-container">
+    <div class="header">
+      <div class="header-top">
+        <h1>Enterprise DB Assistant</h1>
+        <span class="badge" id="session-badge">Not Logged In</span>
+      </div>
+      <div class="auth-bar">
+        <span>User:</span>
+        <input type="text" id="emp-id" value="EMP001" style="width: 72px;" />
+        <select id="role-select">
+          <option value="employee">Employee (Self Only)</option>
+          <option value="manager">Manager (Same Dept)</option>
+          <option value="hr_admin">HR Admin (All Access)</option>
+        </select>
+        <button type="button" onclick="login()">Switch User</button>
+        <button type="button" class="secondary" onclick="newSession()">New Chat</button>
+      </div>
+    </div>
+
+    <div class="messages" id="messages">
+      <div class="msg bot">Multi-turn memory + RBAC active. Try asking a question, then follow up with "Which dates were those?" or "What about her leave balance?"</div>
+    </div>
+
+    <form class="input-area" id="chat-form">
+      <input type="text" id="user-input" placeholder="Ask a question or follow-up..." autocomplete="off" required />
+      <button type="submit" id="send-btn">Send</button>
+    </form>
+  </div>
+
+  <script>
+    let jwtToken = "";
+    let sessionId = "sess_" + Date.now();
+    const form = document.getElementById("chat-form");
+    const input = document.getElementById("user-input");
+    const messages = document.getElementById("messages");
+    const sendBtn = document.getElementById("send-btn");
+
+    function newSession() {
+      sessionId = "sess_" + Date.now();
+      messages.innerHTML = '<div class="msg bot">Started a new conversation session.</div>';
+    }
+
+    async function login() {
+      try {
+        const empId = document.getElementById("emp-id").value.trim();
+        const role = document.getElementById("role-select").value;
+        const res = await fetch("/auth/demo-login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ employee_id: empId, role: role })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          document.getElementById("session-badge").textContent = "Login Failed";
+          return;
+        }
+        jwtToken = data.access_token;
+        document.getElementById("session-badge").textContent =
+          `${data.user.employee_name} (${data.user.role})`;
+        newSession();
+      } catch (err) {
+        document.getElementById("session-badge").textContent = "Server Offline";
+      }
+    }
+
+
+    function appendMessage(text, sender, sources = []) {
+      const div = document.createElement("div");
+      div.className = `msg ${sender}`;
+      div.textContent = text;
+      if (sender === "bot" && sources.length > 0) {
+        const srcDiv = document.createElement("div");
+        srcDiv.className = "sources";
+        srcDiv.innerHTML = "Sources: " + sources.map(id => `<span class="source-tag">${id}</span>`).join("");
+        div.appendChild(srcDiv);
+      }
+      messages.appendChild(div);
+      messages.scrollTop = messages.scrollHeight;
+      return div;
+    }
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const question = input.value.trim();
+      if (!question) return;
+
+      appendMessage(question, "user");
+      input.value = "";
+      sendBtn.disabled = true;
+      const thinking = appendMessage("Checking session & querying DB...", "bot");
+
+            try {
+        const res = await fetch("/chat", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${jwtToken}`
+          },
+          body: JSON.stringify({ message: question, session_id: sessionId })
+        });
+        const data = await res.json();
+        thinking.remove();
+
+        if (!res.ok) {
+          appendMessage(`⚠️ ${data.reply || data.detail || "Request failed."}`, "bot");
+        } else {
+          appendMessage(data.reply || "No response.", "bot", data.sources || []);
+        }
+      } catch (err) {
+        thinking.textContent = "⚠️ Cannot reach chatbot server. Check that Uvicorn is running.";
+      } finally {
+        sendBtn.disabled = false;
+        input.focus();
+      }
+    });
+
+    login();
+  </script>
+</body>
+</html>

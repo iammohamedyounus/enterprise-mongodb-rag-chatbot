@@ -1,0 +1,49 @@
+services:
+  mongo:
+    image: mongo:7
+    container_name: attendance_mongo
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build: .
+    container_name: attendance_api
+    env_file:
+      - .env
+    environment:
+      MONGO_URI: mongodb://mongo:27017
+      OLLAMA_HOST: http://docker.internal
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./chroma_store:/app/chroma_store
+    depends_on:
+      mongo:
+        condition: service_healthy
+    restart: unless-stopped
+
+  sync-worker:
+    build: .
+    container_name: attendance_sync_worker
+    command: ["python", "sync_worker.py"]
+    env_file:
+      - .env
+    environment:
+      MONGO_URI: mongodb://mongo:27017
+      OLLAMA_HOST: http://docker.internal
+    volumes:
+      - ./chroma_store:/app/chroma_store
+    depends_on:
+      mongo:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  mongo_data:
